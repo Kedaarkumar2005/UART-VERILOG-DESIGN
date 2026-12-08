@@ -1,0 +1,208 @@
+//boadrate
+module boadrate #(parameter CLKS_PER_BIT_tx = 434,CLKS_PER_BIT_rx=27)
+(
+    input clk, rst_n,
+    output tx_enb,rx_enb
+);
+    reg [8:0] tx_count;
+    reg [4:0] rx_count;
+
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            tx_count <=0;
+            rx_count <=0;
+        end
+        else begin
+        if (tx_count == CLKS_PER_BIT_tx-1)
+            tx_count <= 0;
+        else
+            tx_count <= tx_count + 1;
+            
+         if (rx_count == CLKS_PER_BIT_rx-1)
+            rx_count <= 0;
+        else
+            rx_count <= rx_count + 1;
+       end
+    end
+    assign tx_enb = (tx_count == 0);
+    assign rx_enb = (rx_count == 0);
+endmodule
+
+//tx_generator
+module uart_tx(input clk,rst_n,tx_enb,start_e,input[7:0]din,output reg tx,output busy);
+parameter idle=0,start=1,data=2,parity=3,stop=4;
+reg [2:0]state;
+reg [2:0]index;
+reg [7:0]din_reg;
+reg parity_chec;
+ assign busy=(state!=idle);
+always @(posedge clk)begin
+if(!rst_n)begin
+tx<=1'b1;
+index<=3'b000;
+parity_chec<=1'b0;
+state<=idle;
+end
+else begin
+    case(state)
+        idle:begin
+            tx<=1'b1;
+            //if (tx_enb)begin
+            if(start_e)begin
+             state<=start;
+            din_reg<=din;
+            parity_chec<=^din;
+             state<=start;
+            end
+        end
+        start:begin
+            if(tx_enb)begin
+            tx<=1'b0;
+            state<=data;
+            end
+            else begin
+            state<=start;
+            end
+       end
+       data:begin
+            if(tx_enb)begin
+                tx<=din_reg[index];
+                if(index==7)begin
+                index<=0;
+                state<=parity;
+                end
+                else begin
+                index<=index+1;
+                end
+            end
+            else begin
+            state<=data;
+            end
+       end  
+       parity:begin
+            if(tx_enb)begin
+            tx<=parity_chec;
+            state<=stop;
+            end
+            else begin
+            state<=parity;
+            end
+       end  
+       stop:begin
+            if(tx_enb)begin
+            tx<=1'b1;
+            state<=idle;
+            end
+            else begin
+            state<=stop;
+            end
+       end 
+       default :begin
+            tx<=1'b1;
+            state<=idle;
+       end
+    endcase
+end
+end
+endmodule
+
+//rx_generator
+module uart_rx(input clk,rst_n,rx_clr,rx_enb,rx,output reg rvali,output reg[7:0]dout);
+parameter start_rx=0,data_rx=1,parity_rx=2,stop_rx=3;
+reg [1:0]state_rx;
+reg [3:0]sample;
+reg [2:0]index;
+reg [7:0]temp_reg;
+always @(posedge clk)begin
+if(!rst_n)begin
+rvali<=1'b0;
+dout<=8'b0;
+sample<=4'b0;
+index<=3'b000;
+temp_reg<=8'b0;
+state_rx<=start_rx;
+end
+else begin
+      if(rx_enb) begin
+            if(rx_clr)              //new
+                rvali <= 1'b0;
+//    if(rx_clr) 
+//    rvali<=1'b0;
+//        if(rx_enb) 
+        case(state_rx)
+            start_rx:begin
+                  if(rx==1'b0)begin
+                    if(sample==7)begin
+                    state_rx<=data_rx;
+                    sample<=0;
+                    index<=0;
+                    end
+                    else begin
+                    sample<=sample+1'b1;
+                    end
+                  end
+                  else
+                  sample<=0;
+               end
+            data_rx:begin
+                   if(sample==15)begin
+                   sample<=0;
+                   temp_reg[index]<=rx;
+                        if(index==7)begin
+                        state_rx<=parity_rx;
+                        index<=0;
+                        end
+                        else begin
+                        index<=index+1'b1;
+                        end
+                   end
+                   else begin
+                   sample<=sample+1'b1;
+                   end
+             end   
+           parity_rx:begin                  
+                if(sample==15)begin
+                    sample<=0;
+                    state_rx<=stop_rx;
+                end
+                else
+                    sample<=sample+1'b1;
+            end
+          stop_rx:begin
+//          if(sample==15)begin
+//                state_rx<=start_rx;
+//                rvali<=1'b1;
+//                dout<=temp_reg;
+//                sample<=0;
+//                end
+//                else
+//                sample<=sample+1'b1;
+//                end
+            if(sample == 15) begin
+                sample <= 0;
+                state_rx <= start_rx;
+                    if(rx == 1'b1) begin
+                    rvali <= 1'b1;
+                    dout <= temp_reg;
+                    end
+            end
+            else begin
+            sample <= sample + 1'b1;
+            end
+            end
+         default:begin
+                state_rx<=start_rx;
+         end
+        endcase
+end
+end
+end
+endmodule
+
+//total_urt
+module uart_protocol(input clk,rst_n,start_e,rx_clr,input[7:0]din,output tx,busy,rvali,output [7:0]dout);
+wire tx_enb,rx_enb,rx;
+boadrate bd(clk,rst_n,tx_enb,rx_enb);
+uart_tx utx(.clk(clk),.rst_n(rst_n),.tx_enb(tx_enb),.start_e(start_e),.din(din),.tx(tx),.busy(busy));
+uart_rx urx(.clk(clk),.rst_n(rst_n),.rx_enb(rx_enb),.rx(tx),.rx_clr(rx_clr),.rvali(rvali),.dout(dout));
+endmodule
